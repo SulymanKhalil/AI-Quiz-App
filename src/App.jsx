@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 
 const DIFFICULTY_COLORS = {
   Easy: { bg: "#d4f5e2", text: "#1a6b3a", border: "#6fcf97" },
@@ -7,7 +7,11 @@ const DIFFICULTY_COLORS = {
   Expert: { bg: "#ede9fe", text: "#3b0764", border: "#a855f7" },
 };
 
+// Time per difficulty in seconds
+const DIFFICULTY_TIME = { Easy: 20, Medium: 30, Hard: 45, Expert: 60 };
+
 const OPTION_LABELS = ["A", "B", "C", "D"];
+const ALL_DIFFICULTIES = ["Easy", "Medium", "Hard", "Expert"];
 
 const globalStyles = `
   @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&display=swap');
@@ -30,6 +34,14 @@ const globalStyles = `
   @keyframes shimmer {
     0%   { background-position: -200% 0; }
     100% { background-position:  200% 0; }
+  }
+  @keyframes timerShrink {
+    from { width: 100%; }
+    to   { width: 0%; }
+  }
+  @keyframes timerPulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.5; }
   }
 
   .quiz-input {
@@ -73,6 +85,19 @@ const globalStyles = `
   .opt-btn.wrong   { background:#fde8e8; border-color:#e57373; cursor:default; animation:pop 0.3s ease; }
   .opt-btn.faded   { background:#f5f5f5; border-color:#e0e0e0; cursor:default; }
 
+  .diff-filter-btn {
+    font-size: 10px; font-weight: 700; letter-spacing: 1.2px;
+    text-transform: uppercase; border-radius: 20px;
+    padding: 4px 12px; cursor: pointer;
+    transition: all 0.18s; border-width: 1.5px; border-style: solid;
+    user-select: none;
+  }
+  .diff-filter-btn.off {
+    background: rgba(255,255,255,0.05) !important;
+    color: rgba(196,181,253,0.4) !important;
+    border-color: rgba(196,181,253,0.15) !important;
+  }
+
   @media (max-width: 500px) {
     .options-grid { grid-template-columns: 1fr; }
     .input-row    { flex-direction: column; }
@@ -107,10 +132,217 @@ function LoadingDots() {
   );
 }
 
+// ---------- Progress Bar ----------
+function ProgressBar({ answered, total }) {
+  const pct = total > 0 ? Math.round((answered / total) * 100) : 0;
+  return (
+    <div style={{ marginBottom: 0, flex: 1 }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: 6,
+        }}
+      >
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 700,
+            color: "#c4b5fd",
+            letterSpacing: 1,
+            textTransform: "uppercase",
+          }}
+        >
+          Progress
+        </span>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "#e9d5ff" }}>
+          {answered} / {total}
+        </span>
+      </div>
+      <div
+        style={{
+          width: "100%",
+          height: 8,
+          borderRadius: 99,
+          background: "rgba(255,255,255,0.1)",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            height: "100%",
+            borderRadius: 99,
+            width: `${pct}%`,
+            background: "linear-gradient(90deg,#a855f7,#7c3aed)",
+            transition: "width 0.4s cubic-bezier(0.4,0,0.2,1)",
+            boxShadow: pct > 0 ? "0 0 8px #a855f780" : "none",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---------- Global Quiz Timer ----------
+function GlobalTimer({ totalSeconds, onExpire, submitted }) {
+  const [timeLeft, setTimeLeft] = useState(totalSeconds);
+  const intervalRef = useRef(null);
+
+  useEffect(() => {
+    setTimeLeft(totalSeconds);
+  }, [totalSeconds]);
+
+  useEffect(() => {
+    if (submitted) {
+      clearInterval(intervalRef.current);
+      return;
+    }
+    intervalRef.current = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(intervalRef.current);
+          onExpire();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(intervalRef.current);
+  }, [submitted, totalSeconds]);
+
+  const pct = (timeLeft / totalSeconds) * 100;
+  const isUrgent = timeLeft <= 10;
+  const isWarning = timeLeft <= Math.floor(totalSeconds * 0.3);
+  const mins = Math.floor(timeLeft / 60);
+  const secs = timeLeft % 60;
+  const display =
+    mins > 0 ? `${mins}:${String(secs).padStart(2, "0")}` : `${secs}s`;
+  const ringColor = submitted
+    ? "#a855f7"
+    : isUrgent
+      ? "#e57373"
+      : isWarning
+        ? "#f6c23e"
+        : "#6fcf97";
+  const size = 56,
+    r = 22;
+  const circ = 2 * Math.PI * r;
+  const dash = circ * (pct / 100);
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        background: "rgba(255,255,255,0.07)",
+        border: `1.5px solid ${isUrgent && !submitted ? "rgba(229,115,115,0.5)" : "rgba(196,181,253,0.2)"}`,
+        borderRadius: 14,
+        padding: "8px 14px 8px 8px",
+        animation:
+          isUrgent && !submitted ? "timerPulse 0.7s ease infinite" : "none",
+        transition: "border-color 0.4s",
+      }}
+    >
+      {/* Circular ring */}
+      <div
+        style={{
+          position: "relative",
+          width: size,
+          height: size,
+          flexShrink: 0,
+        }}
+      >
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          style={{ transform: "rotate(-90deg)" }}
+        >
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke="rgba(255,255,255,0.08)"
+            strokeWidth="3.5"
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="3.5"
+            strokeDasharray={`${dash} ${circ}`}
+            strokeLinecap="round"
+            style={{
+              transition: "stroke-dasharray 1s linear, stroke 0.4s ease",
+            }}
+          />
+        </svg>
+        <span
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: 12,
+            fontWeight: 800,
+            color: submitted
+              ? "#c4b5fd"
+              : isUrgent
+                ? "#e57373"
+                : isWarning
+                  ? "#f6c23e"
+                  : "#fff",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {submitted ? "✓" : display}
+        </span>
+      </div>
+      {/* Label */}
+      <div>
+        <div
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            letterSpacing: 1,
+            textTransform: "uppercase",
+            color: "rgba(196,181,253,0.6)",
+            marginBottom: 1,
+          }}
+        >
+          Time Left
+        </div>
+        <div
+          style={{
+            fontSize: 15,
+            fontWeight: 800,
+            fontVariantNumeric: "tabular-nums",
+            color: submitted
+              ? "#c4b5fd"
+              : isUrgent
+                ? "#e57373"
+                : isWarning
+                  ? "#f6c23e"
+                  : "#e9d5ff",
+          }}
+        >
+          {submitted ? "Done!" : display}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Quiz Card ----------
 function QuizCard({ q, index, userAnswer, onAnswer }) {
   const diff = DIFFICULTY_COLORS[q.difficulty] || DIFFICULTY_COLORS.Medium;
   const isAnswered = userAnswer !== undefined;
-
   return (
     <div
       style={{
@@ -124,13 +356,13 @@ function QuizCard({ q, index, userAnswer, onAnswer }) {
         border: "1.5px solid #f3e8ff",
       }}
     >
+      {/* Header */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           gap: 10,
           marginBottom: 12,
-          flexWrap: "wrap",
         }}
       >
         <div
@@ -168,6 +400,7 @@ function QuizCard({ q, index, userAnswer, onAnswer }) {
         </span>
       </div>
 
+      {/* Question */}
       <p
         style={{
           fontSize: "clamp(13.5px,2.2vw,16px)",
@@ -181,6 +414,7 @@ function QuizCard({ q, index, userAnswer, onAnswer }) {
         {q.question}
       </p>
 
+      {/* Options */}
       <div className="options-grid">
         {q.options.map((opt, oi) => {
           const label = OPTION_LABELS[oi];
@@ -243,6 +477,7 @@ function QuizCard({ q, index, userAnswer, onAnswer }) {
         })}
       </div>
 
+      {/* Explanation */}
       {isAnswered && (
         <div
           style={{
@@ -279,6 +514,7 @@ function QuizCard({ q, index, userAnswer, onAnswer }) {
   );
 }
 
+// ---------- Score Badge ----------
 function ScoreBadge({ score, total }) {
   const pct = Math.round((score / total) * 100);
   const [emoji, label] =
@@ -328,6 +564,7 @@ function ScoreBadge({ score, total }) {
   );
 }
 
+// ---------- Main ----------
 export default function QuizGenerator() {
   const [topic, setTopic] = useState("");
   const [quiz, setQuiz] = useState(null);
@@ -335,13 +572,45 @@ export default function QuizGenerator() {
   const [error, setError] = useState("");
   const [answers, setAnswers] = useState({});
   const [submitted, setSubmitted] = useState(false);
+  // Difficulty filter — all on by default; applied on next Generate, not mid-quiz
+  const [activeDiffs, setActiveDiffs] = useState(new Set(ALL_DIFFICULTIES));
 
-  const allAnswered = quiz && Object.keys(answers).length === quiz.length;
-  const score = quiz
-    ? quiz.filter((q, i) => answers[i] === q.correct_answer).length
+  const displayQuiz = quiz;
+  const answeredCount = Object.keys(answers).length;
+  const totalCount = displayQuiz ? displayQuiz.length : 0;
+  const allAnswered = displayQuiz && answeredCount === totalCount;
+  const score = displayQuiz
+    ? displayQuiz.filter((q, i) => answers[i] === q.correct_answer).length
     : 0;
-  // Button is disabled when loading OR when topic is empty
+
   const isGenDisabled = loading || !topic.trim();
+
+  // Total time = sum of all question time limits
+  const totalQuizTime = displayQuiz
+    ? displayQuiz.reduce(
+        (sum, q) => sum + (DIFFICULTY_TIME[q.difficulty] || 30),
+        0,
+      )
+    : 0;
+
+  function handleTimerExpire() {
+    // Auto-submit when global timer runs out
+    setSubmitted(true);
+  }
+
+  function toggleDiff(d) {
+    setActiveDiffs((prev) => {
+      const next = new Set(prev);
+      if (next.has(d)) {
+        if (next.size === 1) return prev; // keep at least one active
+        next.delete(d);
+      } else {
+        next.add(d);
+      }
+      return next;
+    });
+    // filter applies on next Generate — no mid-quiz reset
+  }
 
   async function generateQuiz() {
     if (isGenDisabled) return;
@@ -352,42 +621,18 @@ export default function QuizGenerator() {
     setSubmitted(false);
 
     try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
+      const res = await fetch("/api/generate-quiz", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 2500,
-          messages: [
-            {
-              role: "user",
-              content: `Generate a quiz with exactly 10 questions about: "${topic}".
-Return ONLY a valid JSON array (no markdown, no preamble, no code fences) like:
-[
-  {
-    "question": "...",
-    "options": ["...", "...", "...", "..."],
-    "correct_answer": "A",
-    "difficulty": "Easy",
-    "explanation": "..."
-  }
-]
-Rules:
-- correct_answer must be "A", "B", "C", or "D" matching index in options
-- difficulty must be exactly: "Easy", "Medium", "Hard", or "Expert"
-- Order: questions 1-4 Easy, 5-7 Medium, 8-9 Hard, 10 Expert
-- options must have exactly 4 items
-- explanation: 1-2 clear sentences
-- Return ONLY the raw JSON array, nothing else`,
-            },
-          ],
+          topic,
+          difficulties: [...activeDiffs],
         }),
       });
 
       const data = await res.json();
-      const raw = data.content?.map((b) => b.text || "").join("") || "";
-      const clean = raw.replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(clean);
+      if (!res.ok) throw new Error(data.error || "API error");
+      const parsed = data.quiz;
       if (!Array.isArray(parsed) || parsed.length === 0)
         throw new Error("Invalid data");
       setQuiz(parsed);
@@ -403,6 +648,7 @@ Rules:
     setAnswers({});
     setSubmitted(false);
     setTopic("");
+    setActiveDiffs(new Set(ALL_DIFFICULTIES));
   }
 
   return (
@@ -494,43 +740,54 @@ Rules:
             </button>
           </div>
 
-          {/* Difficulty legend */}
-          <div
-            style={{
-              display: "flex",
-              gap: 8,
-              marginTop: 12,
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            {Object.entries(DIFFICULTY_COLORS).map(([lbl, c]) => (
-              <span
-                key={lbl}
-                style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  letterSpacing: 1.2,
-                  textTransform: "uppercase",
-                  background: c.bg,
-                  color: c.text,
-                  border: `1.5px solid ${c.border}`,
-                  borderRadius: 20,
-                  padding: "2px 10px",
-                }}
-              >
-                {lbl}
-              </span>
-            ))}
-            <span
+          {/* Difficulty filter */}
+          <div style={{ marginTop: 14 }}>
+            <div
               style={{
                 fontSize: 11,
-                color: "rgba(196,181,253,0.5)",
-                marginLeft: 2,
+                fontWeight: 700,
+                color: "rgba(196,181,253,0.6)",
+                letterSpacing: 1,
+                textTransform: "uppercase",
+                marginBottom: 8,
               }}
             >
-              4 · 3 · 2 · 1
-            </span>
+              Difficulty Filter
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {ALL_DIFFICULTIES.map((d) => {
+                const c = DIFFICULTY_COLORS[d];
+                const isOn = activeDiffs.has(d);
+                return (
+                  <button
+                    key={d}
+                    className={`diff-filter-btn ${isOn ? "" : "off"}`}
+                    onClick={() => toggleDiff(d)}
+                    style={
+                      isOn
+                        ? {
+                            background: c.bg,
+                            color: c.text,
+                            borderColor: c.border,
+                          }
+                        : {}
+                    }
+                  >
+                    {d}
+                  </button>
+                );
+              })}
+              <span
+                style={{
+                  fontSize: 11,
+                  color: "rgba(196,181,253,0.4)",
+                  alignSelf: "center",
+                  marginLeft: 2,
+                }}
+              >
+                (toggle to show/hide)
+              </span>
+            </div>
           </div>
         </div>
 
@@ -561,13 +818,39 @@ Rules:
         )}
 
         {/* Quiz */}
-        {quiz && !loading && (
+        {displayQuiz && !loading && (
           <div>
-            {submitted && <ScoreBadge score={score} total={quiz.length} />}
+            {/* Progress bar + global timer row */}
+            {!submitted && (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    marginBottom: 16,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <ProgressBar answered={answeredCount} total={totalCount} />
+                  </div>
+                  <GlobalTimer
+                    key={totalQuizTime}
+                    totalSeconds={totalQuizTime}
+                    onExpire={handleTimerExpire}
+                    submitted={submitted}
+                  />
+                </div>
+              </>
+            )}
 
-            {quiz.map((q, i) => (
+            {submitted && <ScoreBadge score={score} total={totalCount} />}
+
+            {displayQuiz.map((q, i) => (
               <QuizCard
-                key={i}
+                key={`${q.question}-${i}`}
                 q={q}
                 index={i}
                 userAnswer={answers[i]}
@@ -607,7 +890,7 @@ Rules:
                 >
                   {allAnswered
                     ? "Submit Quiz ✦"
-                    : `Answer all questions (${Object.keys(answers).length} / ${quiz.length})`}
+                    : `Answer all questions (${answeredCount} / ${totalCount})`}
                 </button>
               ) : (
                 <button
